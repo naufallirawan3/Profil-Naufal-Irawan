@@ -494,6 +494,10 @@
   /* walking through: the whole wall scales up around the lit gap beside the
      open leaf until the light fills the screen, then the room takes over */
   .doors-hero.through{z-index:60;will-change:transform,opacity}
+  /* no scroll anchoring mid-transition: unhiding the home view would
+     otherwise shift the scroll position by the home view's height and
+     throw the wall geometry off-screen */
+  html:has(body.entering-door),body.entering-door{overflow-anchor:none}
   body.entering-door nav,body.entering-door .cord-wrap,body.entering-door .to-top{opacity:0;pointer-events:none}
   .door-veil{
     position:fixed;inset:0;z-index:80;background:var(--bg);
@@ -2231,17 +2235,29 @@
     var btn = doorBtns[i];
     var roomScroll = window.scrollY;
     backDoors.classList.remove("show");
-    /* position the wall under the still-opaque room layer first */
-    homeView.hidden = false;
-    scrollDoorCarousel(i, false);
-    scrollToEl(doorsHero, true);
-    var g = wallGeometry(btn);
+    /* Freeze scrolling and lift the room into its fixed overlay BEFORE
+       unhiding the home view. The old order unhid home first: Chrome's
+       scroll anchoring then shifted the scroll position by the home
+       view's height to keep the room content stable, Lenis computed
+       its target from its stale animatedScroll, and the wall geometry
+       was measured thousands of pixels off-screen — so the reverse
+       zoom played where nobody could see it and the room appeared to
+       cut straight to the doors. */
+    document.body.classList.add("entering-door","locked");
+    if(lenis) lenis.stop();
     roomOverlay(true);
     roomView.style.setProperty("--room-shift", (-roomScroll) + "px");
     roomView.style.opacity = "1";
     roomView.style.transform = "scale(1)";
-    document.body.classList.add("entering-door","locked");
-    if(lenis) lenis.stop();
+    /* now position the wall under the still-opaque room layer, at the
+       same door, with a numeric target both scrollers agree on */
+    homeView.hidden = false;
+    scrollDoorCarousel(i, false);
+    var targetY = Math.max(0,
+      doorsHero.getBoundingClientRect().top + window.scrollY - 72);
+    if(lenis) lenis.scrollTo(targetY, { immediate: true, force: true });
+    window.scrollTo({ top: targetY, behavior: "instant" });
+    var g = wallGeometry(btn);
     if(doorVeil){ doorVeil.style.transition = "none"; doorVeil.style.opacity = "0"; }
     doorsHero.classList.add("through");
     btn.classList.add("snap-open","opening","zooming");
@@ -2249,15 +2265,15 @@
     doorsHero.style.opacity = "0";
     void doorsHero.offsetWidth; /* leaf is open before transitions return */
     btn.classList.remove("snap-open");
-    var D = 1250, t0 = performance.now(), closing = false;
+    var D = 1100, t0 = performance.now(), closing = false;
     var step = function(now){
       var p = Math.min(1, (now - t0) / D), e = easeInOut(p);
       wallTransform(g, 1 - e);
-      var cross = seg(p, .06, .48);
+      var cross = seg(p, .05, .5);
       doorsHero.style.opacity = String(cross);
       roomView.style.opacity = String(1 - cross);
       roomView.style.transform = "scale(" + (1 - .035 * seg(p, 0, .55)).toFixed(4) + ")";
-      if(!closing && p >= .5){
+      if(!closing && p >= .45){
         closing = true;
         btn.classList.remove("opening","zooming"); /* leaf closes, brass returns */
       }
@@ -2269,7 +2285,10 @@
       backDoors.hidden = true;
       setNavActive(-1);
       document.body.classList.remove("entering-door","locked");
-      if(lenis) lenis.start();
+      if(lenis){
+        lenis.start();
+        lenis.scrollTo(targetY, { immediate: true, force: true });
+      }
       entering = false;
     };
     requestAnimationFrame(step);
